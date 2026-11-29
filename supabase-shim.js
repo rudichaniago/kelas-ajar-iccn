@@ -37,25 +37,44 @@
     setInterval(() => listeners.forEach(l => l.kick()), 45000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) listeners.forEach(l => l.kick()); });
   };
+  /* penjaga: jangan terapkan hasil baca yang dimulai sebelum/selama penulisan (mencegah data lama menimpa) */
+  const wst = {};
+  const W = c => (wst[c] = wst[c] || { n: 0, v: 0 });
+  const kickColl = c => listeners.forEach(l => { if (l.coll === c) l.kick(); });
+  const tracked = async (coll, fn) => {
+    const w = W(coll); w.n++; w.v++;
+    try { return await fn(); } finally { w.n--; w.v++; kickColl(coll); }
+  };
   const listen = (coll, run) => {
     let t = null;
-    const l = { coll, kick: () => { clearTimeout(t); t = setTimeout(run, 250); } };
-    listeners.add(l); ensureChannel(); run();
+    const guarded = async () => {
+      const w = W(coll);
+      if (w.n > 0) { l.kick(); return; }
+      const v = w.v;
+      await run(() => w.v === v && w.n === 0);
+    };
+    const l = { coll, kick: () => { clearTimeout(t); t = setTimeout(guarded, 300); } };
+    listeners.add(l); ensureChannel(); guarded();
     return () => listeners.delete(l);
   };
 
   const docRef = (coll, id) => ({
-    async set(body) {
-      const { error } = await sb.from('docs').upsert({ coll, id, data: body }, { onConflict: 'coll,id' });
-      if (error) throw mapErr(error);
+    set(body) {
+      return tracked(coll, async () => {
+        const { error } = await sb.from('docs').upsert({ coll, id, data: body }, { onConflict: 'coll,id' });
+        if (error) throw mapErr(error);
+      });
     },
-    async delete() {
-      const { error } = await sb.from('docs').delete().eq('coll', coll).eq('id', id);
-      if (error) throw mapErr(error);
+    delete() {
+      return tracked(coll, async () => {
+        const { error } = await sb.from('docs').delete().eq('coll', coll).eq('id', id);
+        if (error) throw mapErr(error);
+      });
     },
     onSnapshot(cb, onErr) {
-      return listen(coll, async () => {
+      return listen(coll, async fresh => {
         const { data, error } = await sb.from('docs').select('id,data').eq('coll', coll).eq('id', id).maybeSingle();
+        if (!fresh()) return;
         if (error) { onErr && onErr(mapErr(error)); return; }
         cb({ id, exists: !!data, data: () => (data ? data.data : undefined), metadata: meta });
       });
@@ -66,8 +85,9 @@
     collection: coll => ({
       doc: id => docRef(coll, id),
       onSnapshot(cb, onErr) {
-        return listen(coll, async () => {
+        return listen(coll, async fresh => {
           const { data, error } = await sb.from('docs').select('id,data').eq('coll', coll).order('updated_at', { ascending: true }).limit(2000);
+          if (!fresh()) return;
           if (error) { onErr && onErr(mapErr(error)); return; }
           cb(snapOf(data || []));
         });
