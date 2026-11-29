@@ -116,6 +116,12 @@
     } else {
       box.innerHTML = `<button class="sm ghost ab-btn" id="abIn">Masuk / Daftar anggota</button>`;
       document.getElementById('abIn').onclick = openDlg;
+      if (!document.getElementById('abFloat')) {
+        const f = document.createElement('button');
+        f.id = 'abFloat'; f.className = 'pri'; f.textContent = 'Masuk / Daftar anggota';
+        f.style.cssText = 'position:fixed;top:14px;right:16px;z-index:8;box-shadow:0 6px 18px rgba(229,51,15,.35)';
+        f.onclick = openDlg; document.body.appendChild(f);
+      }
     }
   };
   const openDlg = () => {
